@@ -1,5 +1,5 @@
 # Builds the app's image and the database backup's, and pushes them to GitHub's registry, tagged with the commit's
-# sha (what the app stack's APP_VERSION names) and `latest`. Releasing is then changing APP_VERSION in Portainer.
+# sha (what the app stack's APP_VERSION names) and `latest`. Releasing is then changing APP_VERSION in Komodo.
 name: images
 
 on:
