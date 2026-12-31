@@ -1,9 +1,8 @@
-# The database, the only state on the VPS, and its nightly backup to R2. Deployed from Portainer (Repository,
-# deploy/stacks/db/compose.yml), its variables pasted in from stack.env.example.
+# The sites' database and its nightly backup to R2. Deployed from Komodo (this repository, deploy/stacks/db), its
+# variables pasted in from stack.env.example.
 #
-# Those variables reach the containers through the `environment:` blocks below, each one naming a variable Portainer
-# substitutes. Portainer only makes a stack's variables available for substitution; it writes no file beside this
-# one, so `env_file:` has nothing to read and every variable a container needs has to be listed here.
+# Those variables reach the containers through the `environment:` blocks below, each one naming a variable Komodo
+# substitutes, so every variable a container needs has to be listed here.
 name: db
 
 x-postgres-env: &postgres-env

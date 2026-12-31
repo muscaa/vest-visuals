@@ -1,63 +1,212 @@
-# The two things Portainer can't manage itself: WireGuard, the only way into the admin tools, and Portainer.
-# Started by bootstrap.sh with `docker compose`; every other stack is deployed from Portainer.
+# What the rest depends on: NetBird, the private network the admin tools are reached over, and Komodo, which deploys
+# every other stack. Started by bootstrap.sh with `docker compose`, never from Komodo: it can't redeploy itself.
 name: base
 
 services:
-    wg-easy:
-        image: ghcr.io/wg-easy/wg-easy:15
+    # NetBird's control plane: accounts, access policies, how devices find each other, and a relay for the ones that
+    # can't connect directly. Devices need it before they're on the network, so that part is public, behind Nginx Proxy
+    # Manager (netbird-public.nginx.conf).
+    netbird-server:
+        image: netbirdio/netbird-server:0.86.1
+        restart: unless-stopped
+        command: ["--config", "/etc/netbird/config.yaml"]
+        environment:
+            NB_AUTH_SECRET: ${NETBIRD_AUTH_SECRET:?set NETBIRD_AUTH_SECRET in deploy/base/.env}
+            NB_STORE_ENCRYPTION_KEY: ${NETBIRD_ENCRYPTION_KEY:?set NETBIRD_ENCRYPTION_KEY in deploy/base/.env}
+        configs:
+            - source: netbird
+              target: /etc/netbird/config.yaml
+        volumes:
+            - netbird:/var/lib/netbird
+        ports:
+            # STUN, how devices learn their public address; it can't go through the proxy
+            - "3478:3478/udp"
+        labels:
+            komodo.skip: ""
+        networks:
+            vest:
+                # fixed: Nginx Proxy Manager's config names it, and nginx wouldn't start if it had to look up a name
+                # that's missing, taking every site down with it
+                ipv4_address: 172.30.0.11
+
+    # Its UI, only reachable over NetBird (netbird-dashboard.nginx.conf).
+    netbird-dashboard:
+        image: netbirdio/dashboard:v2.104.0
         restart: unless-stopped
         environment:
-            # plain http: the UI is only reachable through the VPN, or an SSH tunnel for the first client
-            INSECURE: "true"
-            DISABLE_IPV6: "true"
-            # first start only; later changes are made in its UI
-            INIT_ENABLED: "true"
-            INIT_USERNAME: admin
-            INIT_PASSWORD: ${WG_PASSWORD:?set WG_PASSWORD in deploy/base/.env}
-            INIT_HOST: ${WG_HOST:?set WG_HOST in deploy/base/.env}
-            INIT_PORT: "51820"
-            # clients only route the VPS's internal network through the tunnel, the rest of their traffic stays as is
-            INIT_ALLOWED_IPS: 172.30.0.0/24
+            NETBIRD_MGMT_API_ENDPOINT: https://${NETBIRD_ADMIN_DOMAIN:?set NETBIRD_ADMIN_DOMAIN in deploy/base/.env}
+            # what it tells devices to connect to
+            NETBIRD_MGMT_GRPC_API_ENDPOINT: https://${NETBIRD_DOMAIN:?set NETBIRD_DOMAIN in deploy/base/.env}
+            AUTH_AUDIENCE: netbird-dashboard
+            AUTH_CLIENT_ID: netbird-dashboard
+            AUTH_CLIENT_SECRET: ""
+            AUTH_AUTHORITY: https://${NETBIRD_DOMAIN}/oauth2
+            USE_AUTH0: "false"
+            AUTH_SUPPORTED_SCOPES: openid profile email groups
+            AUTH_REDIRECT_URI: /nb-auth
+            AUTH_SILENT_REDIRECT_URI: /nb-silent-auth
+            NGINX_SSL_PORT: "443"
+            # Nginx Proxy Manager has the certificate
+            LETSENCRYPT_DOMAIN: none
+        labels:
+            komodo.skip: ""
+        networks:
+            - vest
+
+    # The VPS's own NetBird device: lets the others reach the vest network (172.30.0.0/24) through it. Needs a setup key
+    # from the dashboard, so it only starts once COMPOSE_PROFILES=router is in .env.
+    netbird-router:
+        image: netbirdio/netbird:0.86.1
+        profiles: [router]
+        restart: unless-stopped
+        hostname: vps-router
+        environment:
+            NB_MANAGEMENT_URL: https://${NETBIRD_DOMAIN}
+            # used once, to join; its identity is in the volume after that
+            NB_SETUP_KEY: ${NETBIRD_SETUP_KEY:-}
+            # it can't learn the public address by itself: its requests to the server never leave the VPS
+            NB_EXTERNAL_IP_MAP: ${VPS_IP:?set VPS_IP in deploy/base/.env}
+            NB_WIREGUARD_PORT: "51830"
         volumes:
-            - wireguard:/etc/wireguard
-            - /lib/modules:/lib/modules:ro
+            - netbird-router:/var/lib/netbird
         ports:
-            - "51820:51820/udp"
-            # the UI, for an SSH tunnel until the first client is set up: ssh -L 51821:127.0.0.1:51821 vps
-            - "127.0.0.1:51821:51821/tcp"
+            # direct connections; the same number on both sides, since it's the one announced to other devices
+            - "51830:51830/udp"
         cap_add:
             - NET_ADMIN
-            - SYS_MODULE
+            - SYS_ADMIN
+            - SYS_RESOURCE
+        devices:
+            - /dev/net/tun
         sysctls:
             - net.ipv4.ip_forward=1
             - net.ipv4.conf.all.src_valid_mark=1
+        labels:
+            komodo.skip: ""
         networks:
             vest:
-                ipv4_address: 172.30.0.2
+                ipv4_address: 172.30.0.8
 
-    portainer:
-        image: portainer/portainer-ce:lts
+    komodo-mongo:
+        image: mongo:8.0
         restart: unless-stopped
-        # the admin account is created from the password, so it doesn't lock itself waiting for a first visit
-        command: --admin-password-file /run/secrets/portainer_password
-        secrets:
-            - portainer_password
+        command: --quiet --wiredTigerCacheSizeGB 0.25
+        environment:
+            MONGO_INITDB_ROOT_USERNAME: komodo
+            MONGO_INITDB_ROOT_PASSWORD: ${KOMODO_DATABASE_PASSWORD:?set KOMODO_DATABASE_PASSWORD in deploy/base/.env}
         volumes:
-            - /var/run/docker.sock:/var/run/docker.sock
-            - portainer:/data
+            - komodo-mongo:/data/db
+            - komodo-mongo-config:/data/configdb
+        labels:
+            komodo.skip: ""
         networks:
-            vest:
-                ipv4_address: 172.30.0.3
+            - komodo
 
-secrets:
-    portainer_password:
-        environment: PORTAINER_PASSWORD
+    # The UI and API. Not published: reached over NetBird, or an SSH tunnel before that's set up.
+    komodo-core:
+        image: ghcr.io/moghtech/komodo-core:2
+        init: true
+        restart: unless-stopped
+        depends_on:
+            - komodo-mongo
+        environment:
+            KOMODO_HOST: http://172.30.0.9:9120
+            KOMODO_TITLE: Komodo
+            KOMODO_DATABASE_ADDRESS: komodo-mongo:27017
+            KOMODO_DATABASE_USERNAME: komodo
+            KOMODO_DATABASE_PASSWORD: ${KOMODO_DATABASE_PASSWORD}
+            # encrypts the secrets in its database; kept here, not in the volume the agent below can read
+            KOMODO_ENCRYPTION_KEY: ${KOMODO_ENCRYPTION_KEY:?set KOMODO_ENCRYPTION_KEY in deploy/base/.env}
+            KOMODO_JWT_SECRET: ${KOMODO_JWT_SECRET:?set KOMODO_JWT_SECRET in deploy/base/.env}
+            KOMODO_PERIPHERY_PUBLIC_KEYS: file:/config/keys/periphery.pub
+            # no proxy in front of it, so nobody gets to say which address they come from
+            KOMODO_TRUSTED_PROXIES: none
+            KOMODO_LOCAL_AUTH: "true"
+            KOMODO_DISABLE_USER_REGISTRATION: "true"
+            # first start only
+            KOMODO_INIT_ADMIN_USERNAME: admin
+            KOMODO_INIT_ADMIN_PASSWORD: ${KOMODO_ADMIN_PASSWORD:?set KOMODO_ADMIN_PASSWORD in deploy/base/.env}
+            KOMODO_FIRST_SERVER_NAME: vps
+        volumes:
+            - komodo-keys:/config/keys
+            # its nightly database backups
+            - /var/backups/komodo:/backups
+        labels:
+            komodo.skip: ""
+        networks:
+            komodo:
+            vest:
+                ipv4_address: 172.30.0.9
+
+    # Komodo's agent, what runs docker on this server. Other servers run their own and connect to Core over NetBird.
+    komodo-periphery:
+        image: ghcr.io/moghtech/komodo-periphery:2
+        init: true
+        restart: unless-stopped
+        depends_on:
+            - komodo-core
+        environment:
+            PERIPHERY_ROOT_DIRECTORY: /etc/komodo
+            PERIPHERY_CORE_ADDRESS: ws://komodo-core:9120
+            PERIPHERY_CONNECT_AS: vps
+            PERIPHERY_CORE_PUBLIC_KEYS: file:/config/keys/core.pub
+            # counts the disk once, instead of once per mount
+            PERIPHERY_INCLUDE_DISK_MOUNTS: /etc/hostname
+        volumes:
+            - komodo-keys:/config/keys
+            - /var/run/docker.sock:/var/run/docker.sock
+            - /proc:/proc
+            # where it clones the stacks; has to be the same path inside and outside
+            - /etc/komodo:/etc/komodo
+        labels:
+            komodo.skip: ""
+        networks:
+            - komodo
+
+configs:
+    netbird:
+        content: |
+            server:
+              listenAddress: ":80"
+              exposedAddress: "https://${NETBIRD_DOMAIN}:443"
+              stunPorts:
+                - 3478
+              metricsPort: 9090
+              healthcheckAddress: ":9000"
+              logLevel: "info"
+              logFile: "console"
+              dataDir: "/var/lib/netbird"
+              auth:
+                issuer: "https://${NETBIRD_DOMAIN}/oauth2"
+                signKeyRefreshEnabled: true
+                sessionCookieEncryptionKey: "${NETBIRD_SESSION_KEY:?set NETBIRD_SESSION_KEY in deploy/base/.env}"
+                dashboardRedirectURIs:
+                  - "https://${NETBIRD_ADMIN_DOMAIN}/nb-auth"
+                  - "https://${NETBIRD_ADMIN_DOMAIN}/nb-silent-auth"
+                dashboardPostLogoutRedirectURIs:
+                  - "https://${NETBIRD_ADMIN_DOMAIN}"
+                  - "https://${NETBIRD_ADMIN_DOMAIN}/"
+                cliRedirectURIs:
+                  - "http://localhost:53000/"
+              # Nginx Proxy Manager, the only one trusted to say which address a device comes from
+              reverseProxy:
+                trustedHTTPProxies:
+                  - "172.30.0.7/32"
+                trustedPeers:
+                  - "172.30.0.7/32"
+              store:
+                engine: "sqlite"
 
 volumes:
-    wireguard:
-    portainer:
+    netbird:
+    netbird-router:
+    komodo-mongo:
+    komodo-mongo-config:
+    komodo-keys:
 
 networks:
+    # Komodo's own: its database and agent have no business on the shared one
+    komodo:
     # created by bootstrap.sh, shared by every stack
     vest:
         external: true

@@ -1,10 +1,9 @@
 # The sites, one container serving every subdomain. `migrate` brings the database up to date first, then the app
-# starts. Deployed from Portainer (Repository, deploy/stacks/app/compose.yml); a release is changing APP_VERSION.
+# starts. Deployed from Komodo (this repository, deploy/stacks/app); a release is changing APP_VERSION.
 #
-# The stack's variables reach the containers through `environment:` below, each one naming a variable Portainer
-# substitutes. Portainer only makes a stack's variables available for substitution; it writes no file beside this
-# one, so `env_file:` has nothing to read and every variable the app needs has to be listed here. `:?` marks the
-# ones src/lib/server/env.ts requires, so a missing one fails the deploy instead of crash-looping the container.
+# The stack's variables reach the containers through `environment:` below, each one naming a variable Komodo
+# substitutes, so every variable the app needs has to be listed here. `:?` marks the ones src/lib/server/env.ts
+# requires, so a missing one fails the deploy instead of crash-looping the container.
 name: app
 
 x-app-env: &app-env

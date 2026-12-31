@@ -1,6 +1,6 @@
-# Tools for running the server, reachable only over WireGuard at their fixed addresses (see deploy/README.md):
-# a database UI, uptime monitoring with alerts, and the containers' logs. Deployed from Portainer (Repository,
-# deploy/stacks/ops/compose.yml); no variables.
+# Tools for running the server, reachable only over NetBird at their fixed addresses (see deploy/README.md):
+# a database UI, uptime monitoring with alerts, and the containers' logs. Deployed from Komodo (this
+# repository, deploy/stacks/ops); no variables.
 name: ops
 
 services:
