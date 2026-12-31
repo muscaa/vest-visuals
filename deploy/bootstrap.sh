@@ -36,9 +36,9 @@ systemctl enable --now docker
 # anything, so a rule missing in the SCP is a port genuinely open to the internet.
 
 echo "==> The network every stack shares"
-# fixed addresses for the admin tools below .128, the rest handed out above it
+# fixed addresses for the admin tools below .128, the VPS itself at .128, the rest handed out above it
 if ! docker network inspect vest >/dev/null 2>&1; then
-    docker network create vest --subnet 172.30.0.0/24 --ip-range 172.30.0.128/25
+    docker network create vest --subnet 172.30.0.0/24 --ip-range 172.30.0.128/25 --gateway 172.30.0.128
 fi
 
 echo "==> NetBird and Komodo"
@@ -52,6 +52,6 @@ Done. Next, on a new VPS (deploy/README.md has the details):
   3. Nginx Proxy Manager, http://localhost:8181: the certificate and the proxy hosts, NetBird's included
   4. NetBird's dashboard: create the account and a setup key, put the key and COMPOSE_PROFILES=router in
      deploy/base/.env, and run this again
-  5. Once connected over NetBird: drop the 22/tcp rule in netcup's firewall and SSH to 172.30.0.1 instead, so
+  5. Once connected over NetBird: drop the 22/tcp rule in netcup's firewall and SSH to 172.30.0.128 instead, so
      root's password login isn't reachable from the internet
 EOF

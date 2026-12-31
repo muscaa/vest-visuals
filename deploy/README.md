@@ -41,7 +41,7 @@ Every stack is on the `vest` network (`172.30.0.0/24`), so they reach each other
 | Dozzle | http://172.30.0.6:8080 |
 | Nginx Proxy Manager | http://172.30.0.7:81 |
 | Postgres | 172.30.0.10:5432, for a local client |
-| The VPS itself | `ssh root@172.30.0.1` |
+| The VPS itself | `ssh root@172.30.0.128` |
 
 Devices connect at https://vv1.vestvisuals.ro, which is public: they need it before they're on the network. It only
 has what they use, signing in included; the dashboard and the API answer on the other name, and only over NetBird.
@@ -122,7 +122,7 @@ root with the password from netcup's welcome email.
      | `netbird.vestvisuals.ro` | `http`, `netbird-dashboard`, `80` | `base/netbird-dashboard.nginx.conf` |
 7. **NetBird.** With a backup of its data, restore that instead (below).
    - The dashboard only answers over NetBird, which isn't there yet. In its proxy host's Advanced tab, change the
-     address to `^172\.30\.0\.(1|8)$`, run `ssh -D 1080 root@<vps>`, and open https://netbird.vestvisuals.ro in a
+     address to `^172\.30\.0\.(128|8)$`, run `ssh -D 1080 root@<vps>`, and open https://netbird.vestvisuals.ro in a
      browser set to use the SOCKS5 proxy `localhost:1080`, DNS included (Firefox has a checkbox for it).
    - Create the account, then Settings → Authentication → Local MFA: signing in is still public.
    - Setup Keys → create a one-off key that assigns the group `routers`. Put it in `base/.env` as `NETBIRD_SETUP_KEY`,
@@ -137,7 +137,7 @@ root with the password from netcup's welcome email.
 8. **Uptime Kuma**: monitors for `http://vest-visuals:3000/api/health` and each public host, a "Push" monitor for the
    backups (its url is the db stack's `BACKUP_HEARTBEAT_URL`), and Discord as notification.
 9. **Check.** The sites open, signing in works, Uptime Kuma is green.
-10. **Close SSH.** Connected to NetBird, check `ssh root@172.30.0.1` works, then delete the `22/tcp` rule in the
+10. **Close SSH.** Connected to NetBird, check `ssh root@172.30.0.128` works, then delete the `22/tcp` rule in the
     SCP firewall. Root's password login is now reachable only through NetBird. Re-add the rule in the SCP, or use
     netcup's VNC console, if you ever need the way back in.
 
@@ -231,9 +231,9 @@ The rest isn't in there:
   they're reachable only from the `vest` network and over NetBird no matter what the firewall says — including
   Nginx Proxy Manager's own admin UI on 81.
 - **SSH.** Root logs in with a password and `bootstrap.sh` doesn't touch sshd, so once NetBird works, delete the
-  `22/tcp` rule in the SCP firewall: SSH then answers only at 172.30.0.1 (the host, from the private network), which
+  `22/tcp` rule in the SCP firewall: SSH then answers only at 172.30.0.128 (the host, from the private network), which
   takes password login off the internet entirely and is the main thing keeping it sane. Connect over NetBird and check
-  `ssh root@172.30.0.1` works *before* deleting the rule.
+  `ssh root@172.30.0.128` works *before* deleting the rule.
 - **If NetBird is down.** Devices sign in through Nginx Proxy Manager, so breaking the `edge` stack breaks new
   connections too. It's not a lockout: re-add the `22/tcp` rule in the SCP, or use netcup's VNC console, then the SSH
   tunnel from step 4 leads to Komodo and Nginx Proxy Manager, and step 7 has the way into NetBird's dashboard.
